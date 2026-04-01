@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en" ng-app="JewelAI">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jewel AI — Video Pipeline</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/main.css" />
+</head>
+<body ng-controller="PipelineCtrl" data-theme="{{ theme }}">
+
+<div class="app-shell">
+
+  <header class="header">
+    <span class="header-logo">Jewel AI</span>
+    <span class="header-sep">·</span>
+    <span class="header-sub">Lifestyle Video Pipeline</span>
+    <span class="header-spacer"></span>
+    <span class="backend-badge badge-gemini" title="Gemini image generation">
+      Gemini
+    </span>
+    <span class="backend-badge" style="background:var(--gold-dim,#3a2e0a);color:var(--gold,#c9a84c);border-color:var(--gold,#c9a84c);"
+          ng-if="config.model_loaded" title="{{ config.model_description }}">
+      ◈ Model locked
+    </span>
+    <div class="theme-toggle" ng-click="toggleTheme()" title="Toggle light / dark theme">
+      <div class="toggle-track"><div class="toggle-thumb"></div></div>
+      <span class="toggle-label">{{ theme === 'dark' ? 'Dark' : 'Light' }}</span>
+    </div>
+  </header>
+
+  <main class="main">
+
+    <nav class="steps">
+      <div class="step-item" ng-class="{ active: stepActive('input'), done: stepDone('input') }">
+        <div class="step-dot"><span ng-if="!stepDone('input')">1</span><span ng-if="stepDone('input')">✓</span></div>
+        <span class="step-label">Brief</span>
+      </div>
+      <div class="step-line"></div>
+      <div class="step-item" ng-class="{ active: stepActive('narrative'), done: stepDone('narrative') }">
+        <div class="step-dot"><span ng-if="!stepDone('narrative')">2</span><span ng-if="stepDone('narrative')">✓</span></div>
+        <span class="step-label">Scenes</span>
+      </div>
+      <div class="step-line"></div>
+      <div class="step-item" ng-class="{ active: stepActive('images'), done: stepDone('images') }">
+        <div class="step-dot"><span ng-if="!stepDone('images')">3</span><span ng-if="stepDone('images')">✓</span></div>
+        <span class="step-label">Images</span>
+      </div>
+      <div class="step-line"></div>
+      <div class="step-item" ng-class="{ active: stepActive('complete') }">
+        <div class="step-dot">4</div>
+        <span class="step-label">Complete</span>
+      </div>
+    </nav>
+
+    <div ng-if="videoSetup.active"
+         style="border-radius:8px;padding:14px 18px;margin-bottom:20px;border-width:1px;border-style:solid;"
+         ng-style="videoSetup.error ? {'background':'#1f0a0a','border-color':'#c0392b'} : {'background':'#13110a','border-color':'#c9a84c'}">
+      <div ng-if="videoSetup.error" style="color:#e74c3c;font-size:13px;">
+        <strong>Video generation failed</strong><br/>
+        <span style="font-size:12px;opacity:0.85;">{{ videoSetup.error }}</span>
+      </div>
+      <div ng-if="!videoSetup.error">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <span style="font-size:12px;color:#c9a84c;letter-spacing:0.08em;text-transform:uppercase;display:flex;align-items:center;gap:8px;">
+            <span ng-if="videoSetup.loading" class="spinner" style="width:12px;height:12px;border-width:1.5px;display:inline-block;border-color:#c9a84c;border-top-color:transparent;"></span>
+            <span ng-if="!videoSetup.loading">✓</span>
+            Video {{ videoSetup.loading ? 'generating' : 'ready' }}
+          </span>
+          <span style="font-size:12px;color:#a0956a;" ng-if="videoSetup.total">
+            {{ videoSetup.done }} / {{ videoSetup.total }} clips
+          </span>
+        </div>
+        <div style="background:#2a2416;border-radius:4px;height:6px;overflow:hidden;margin-bottom:8px;">
+          <div style="height:100%;background:#c9a84c;border-radius:4px;transition:width 0.5s ease;"
+               ng-style="{width: videoSetup.total ? (videoSetup.done / videoSetup.total * 100) + '%' : (videoSetup.loading ? '5%' : '100%')}"></div>
+        </div>
+        <div style="font-size:11px;color:#a0956a;">{{ videoSetup.message }}</div>
+      </div>
+    </div>
+
+    <div class="alert alert-error" ng-if="error">
+      {{ error }}
+      <button class="btn btn-ghost btn-sm" ng-click="clearError()" style="margin-left:12px;">Dismiss</button>
+    </div>
+
+    <div ng-show="step === 'input'">
+
+      <h2 class="page-title">Create your video brief</h2>
+      <p class="page-sub">Upload your product, describe the mood, and choose how many scenes to generate.</p>
+
+      <div class="cols-2">
+
+        <div>
+          <div class="card">
+            <div class="card-title">Product image</div>
+            <div class="upload-zone" ng-class="{ 'has-file': form.productFile }">
+              <input type="file" accept="image/*" onchange="angular.element(this).scope().onProductFile(this)" />
+              <div ng-if="!form.productPreview">
+                <div class="upload-icon">◈</div>
+                <div class="upload-text">
+                  <strong>Drop product photo here</strong>
+                  Gemini will analyze the jewellery and use it as a visual reference
+                </div>
+              </div>
+              <div ng-if="form.productPreview">
+                <img class="upload-preview" ng-src="{{ form.productPreview }}" alt="Product preview" />
+                <div class="upload-text" style="margin-top:8px;">{{ form.productFile.name }}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="product-analysis-card" ng-if="form.analysingProduct || form.jewelleryAnalysis">
+            <div ng-if="form.analysingProduct" class="product-analysis-loading">
+              <span class="spinner" style="width:12px;height:12px;border-width:1.5px;display:inline-block;vertical-align:middle;"></span>
+              &nbsp;Identifying jewellery…
+            </div>
+            <div ng-if="form.jewelleryAnalysis && !form.analysingProduct">
+              <div ng-if="!form.jewelleryEditing">
+                <div class="product-analysis-header">
+                  <span class="jewellery-tag-icon">◈</span>
+                  <strong>{{ form.jewelleryAnalysis.display_name }}</strong>
+                  <span class="jewellery-tag-type">({{ form.jewelleryAnalysis.type }})</span>
+                  <button class="btn btn-ghost btn-sm" style="margin-left:auto;font-size:11px;padding:2px 8px;" ng-click="form.jewelleryEditing = true">Edit</button>
+                </div>
+                <p class="product-analysis-desc">{{ form.jewelleryAnalysis.description }}</p>
+                <div ng-if="form.jewelleryAnalysis.match_spec" style="margin-top:8px;padding:8px 10px;background:rgba(201,168,76,0.06);border-radius:4px;border-left:2px solid var(--gold,#c9a84c);">
+                  <div style="font-size:10px;color:var(--gold,#c9a84c);letter-spacing:0.08em;text-transform:uppercase;margin-bottom:4px;">Visual spec captured</div>
+                  <p style="font-size:11px;color:var(--text-dim);line-height:1.5;margin:0;">{{ form.jewelleryAnalysis.match_spec }}</p>
+                </div>
+              </div>
+              <div ng-if="form.jewelleryEditing">
+                <div class="product-analysis-header" style="margin-bottom:8px;">
+                  <span class="jewellery-tag-icon">◈</span>
+                  <strong>Override identification</strong>
+                </div>
+                <div class="form-group" style="margin-bottom:8px;">
+                  <input type="text" class="form-control form-control-sm" placeholder="Name (e.g. Diamond Tennis Bracelet)" ng-model="form.jewelleryAnalysis.display_name" />
+                </div>
+                <div class="form-group" style="margin-bottom:8px;">
+                  <input type="text" class="form-control form-control-sm" placeholder="Type (necklace / bracelet / ring / earrings…)" ng-model="form.jewelleryAnalysis.type" />
+                </div>
+                <div class="form-group" style="margin-bottom:8px;">
+                  <textarea class="form-control form-control-sm" rows="2" placeholder="Short description…" ng-model="form.jewelleryAnalysis.description"></textarea>
+                </div>
+                <div class="form-group" style="margin-bottom:8px;">
+                  <label style="font-size:10px;color:var(--gold,#c9a84c);letter-spacing:0.06em;text-transform:uppercase;display:block;margin-bottom:4px;">Visual spec (used for exact matching)</label>
+                  <textarea class="form-control form-control-sm" rows="4" placeholder="Detailed visual spec: metal, stones, cut, setting, silhouette, distinguishing features…" ng-model="form.jewelleryAnalysis.match_spec"></textarea>
+                </div>
+                <button class="btn btn-outline btn-sm" ng-click="form.jewelleryEditing = false">Done</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="card">
+            <div class="card-title">Creative brief</div>
+
+            <div style="display:flex;gap:0;margin-bottom:14px;border:1px solid var(--border);border-radius:6px;overflow:hidden;">
+              <button type="button"
+                style="flex:1;padding:8px 10px;font-size:12px;border:none;cursor:pointer;transition:background 0.15s;"
+                ng-style="!form.parse_scenes ? {'background':'var(--gold,#c9a84c)','color':'#1a1500','font-weight':'600'} : {'background':'transparent','color':'var(--text-muted)'}"
+                ng-click="form.parse_scenes = false">
+                Generate scenes for me
+              </button>
+              <button type="button"
+                style="flex:1;padding:8px 10px;font-size:12px;border:none;border-left:1px solid var(--border);cursor:pointer;transition:background 0.15s;"
+                ng-style="form.parse_scenes ? {'background':'var(--gold,#c9a84c)','color':'#1a1500','font-weight':'600'} : {'background':'transparent','color':'var(--text-muted)'}"
+                ng-click="form.parse_scenes = true">
+                My brief already has scenes
+              </button>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" ng-if="!form.parse_scenes">Concept / narrative</label>
+              <label class="form-label" ng-if="form.parse_scenes">
+                Your scene-by-scene breakdown
+                <span style="display:block;font-size:11px;color:var(--text-muted);font-weight:400;margin-top:2px;">
+                  Paste your full narrative — scenes will be extracted faithfully, nothing rewritten
+                </span>
+              </label>
+              <textarea class="form-control" rows="8"
+                ng-attr-placeholder="{{ form.parse_scenes ? 'Paste your scene-by-scene breakdown here — Scene 1, Scene 2, etc. Every shot direction, angle, and mood will be honored exactly as written.' : 'Describe the scenario you want to capture. Where is the jewellery? What is the light like? What should the viewer feel?' }}"
+                ng-model="form.brief"></textarea>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Brand style / tone <span style="color:var(--text-muted)">(optional)</span></label>
+              <input type="text" class="form-control"
+                placeholder="e.g. Rich, classic, legacy-driven — or Light, playful, modern, approachable"
+                ng-model="form.brand_style" />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Mood board / visual reference <span style="color:var(--text-muted)">(optional)</span></label>
+              <textarea class="form-control" rows="3"
+                placeholder="Describe the visual mood in words — e.g. Soft light, flowers, pastel tones, natural linen textures, golden hour haze"
+                ng-model="form.mood_board"></textarea>
+            </div>
+
+            <div class="form-group" ng-if="!form.parse_scenes">
+              <label class="form-label">Number of scenes</label>
+              <div class="slider-row">
+                <input type="range" min="2" max="6" step="1" ng-model="form.num_scenes" />
+                <span class="slider-value">{{ form.num_scenes }}</span>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label style="display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none;">
+                <input type="checkbox" ng-model="form.jewellery_only"
+                       style="width:16px;height:16px;accent-color:var(--gold,#c9a84c);cursor:pointer;" />
+                <span style="font-size:13px;color:var(--text-primary);">
+                  Jewellery only — no model
+                  <span style="display:block;font-size:11px;color:var(--text-muted);margin-top:1px;">
+                    Scenes show the jewellery in its environment — no person involved
+                  </span>
+                </span>
+              </label>
+            </div>
+
+            <div class="btn-row" style="margin-top:8px;">
+              <button class="btn btn-primary" ng-click="startPipeline()" ng-disabled="busy || form.analysingProduct">
+                <span ng-if="!busy">Generate scenes →</span>
+                <span ng-if="busy">
+                  <span class="spinner" style="width:14px;height:14px;border-width:1.5px;display:inline-block;"></span>
+                  &nbsp;Generating…
+                </span>
+              </button>
+            </div>
+            <p style="font-size:11px;color:var(--text-muted);margin-top:12px;" ng-if="!form.parse_scenes">
+              Gemini will analyze your product image and write {{ form.num_scenes }} scene narratives. This takes ~10–20 seconds.
+            </p>
+            <p style="font-size:11px;color:var(--text-muted);margin-top:12px;" ng-if="form.parse_scenes">
+              Gemini will extract and structure the scenes exactly as you've written them. This takes ~10–20 seconds.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div ng-show="step === 'narrative'">
+
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:16px;margin-bottom:28px;">
+        <div>
+          <h2 class="page-title" style="margin-bottom:4px;">{{ session.video_title || 'Scene Narrative' }}</h2>
+          <p class="page-sub" style="margin-bottom:0;">{{ session.overall_mood }}</p>
+          <div class="jewellery-tag" ng-if="session.jewellery_type_display">
+            <span class="jewellery-tag-icon">◈</span>
+            <strong>{{ session.jewellery_type_display }}</strong>
+            <span class="jewellery-tag-type">({{ session.jewellery_type }})</span>
+          </div>
+        </div>
+        <div class="btn-row" style="margin-top:0;">
+          <button class="btn btn-outline btn-sm" ng-click="step = 'input'">&larr; Brief</button>
+          <button class="btn btn-primary" ng-click="proceedToImages()">Generate images →</button>
+        </div>
+      </div>
+
+      <div class="narrative-grid">
+        <div class="scene-card" ng-repeat="scene in session.scenes">
+          <div class="scene-card-header">
+            <div>
+              <div class="scene-number">Scene {{ $index + 1 }} &nbsp;·&nbsp; {{ scene.duration_seconds }}s</div>
+              <div class="scene-title">{{ scene.title }}</div>
+            </div>
+          </div>
+
+          <div class="scene-card-body">
+            <div class="scene-meta-row">
+              <span class="scene-tag"><span class="scene-tag-label">Setting</span>{{ scene.setting }}</span>
+              <span class="scene-tag"><span class="scene-tag-label">Light</span>{{ scene.lighting }}</span>
+              <span class="scene-tag"><span class="scene-tag-label">Cam</span>{{ scene.camera_angle }}</span>
+            </div>
+
+            <div ng-if="!sceneUI[scene.id].editing">
+              <p class="scene-desc">{{ scene.description }}</p>
+              <button class="btn btn-ghost btn-sm" ng-click="toggleEdit(scene)" style="padding-left:0;">Edit description</button>
+            </div>
+            <div ng-if="sceneUI[scene.id].editing">
+              <textarea class="scene-desc-edit" ng-model="scene.description"></textarea>
+              <button class="btn btn-outline btn-sm" ng-click="toggleEdit(scene)">Save</button>
+            </div>
+
+            <div style="margin-top:12px;font-size:11px;color:var(--text-muted);">
+              <strong style="color:var(--gold-dim);">Jewellery:</strong> {{ scene.jewellery_placement }}
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <div ng-show="step === 'images'">
+
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:16px;margin-bottom:20px;">
+        <div>
+          <h2 class="page-title" style="margin-bottom:4px;">{{ session.video_title }}</h2>
+          <p class="page-sub" style="margin-bottom:0;">Approve each scene or regenerate with feedback.</p>
+          <div class="jewellery-tag" ng-if="session.jewellery_type_display">
+            <span class="jewellery-tag-icon">◈</span>
+            Identified: <strong>{{ session.jewellery_type_display }}</strong>
+            <span class="jewellery-tag-type">({{ session.jewellery_type }})</span>
+          </div>
+        </div>
+        <button class="btn btn-outline btn-sm" ng-click="step = 'narrative'">&larr; Scenes</button>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+        <span style="font-size:11px;color:var(--text-dim);letter-spacing:0.08em;text-transform:uppercase;">
+          {{ approvedCount() }} / {{ session.scenes.length }} approved
+        </span>
+        <span style="font-size:11px;color:var(--text-dim);">{{ imagesGenerated() }} generated</span>
+      </div>
+      <div class="progress-bar-wrap">
+        <div class="progress-bar-fill" style="width: {{ progressPct() }}%"></div>
+      </div>
+
+      <div class="narrative-grid" style="margin-top:20px;">
+        <div class="scene-card"
+             ng-repeat="scene in session.scenes"
+             ng-class="{ approved: scene.approved }">
+
+          <div class="scene-card-header">
+            <div>
+              <div class="scene-number">Scene {{ $index + 1 }}</div>
+              <div class="scene-title">{{ scene.title }}</div>
+            </div>
+            <div class="scene-approved-badge" ng-if="scene.approved">
+              <span>✓</span> Approved
+            </div>
+          </div>
+
+          <div class="scene-image-wrap">
+            <div class="scene-loading" ng-if="sceneUI[scene.id].loading">
+              <div class="spinner"></div>
+              <span>Generating…</span>
+            </div>
+            <img class="scene-image"
+                 ng-if="scene.image_filename && !sceneUI[scene.id].loading"
+                 ng-src="{{ imageUrl(scene) }}"
+                 alt="{{ scene.title }}" />
+            <div class="scene-image-placeholder"
+                 ng-if="!scene.image_filename && !sceneUI[scene.id].loading">
+              <span>◈</span>
+              <p>Image not yet generated</p>
+              <button class="btn btn-outline btn-sm" ng-click="generateSceneImage(scene)">Generate</button>
+            </div>
+            <div class="alert alert-error" ng-if="sceneUI[scene.id].error && !sceneUI[scene.id].loading"
+                 style="position:absolute;bottom:0;left:0;right:0;border-radius:0;margin:0;font-size:11px;">
+              {{ sceneUI[scene.id].error }}
+            </div>
+          </div>
+
+          <div class="scene-card-body" style="padding-top:14px;padding-bottom:10px;">
+            <p class="scene-desc" style="font-size:12.5px;color:var(--text-dim);">{{ scene.description }}</p>
+          </div>
+
+          <div class="scene-card-actions" ng-if="!sceneUI[scene.id].loading">
+            <button class="btn btn-approve btn-sm"
+                    ng-if="scene.image_filename && !scene.approved"
+                    ng-click="approveScene(scene, true)">
+              ✓ Approve
+            </button>
+            <button class="btn btn-approve btn-sm"
+                    ng-if="scene.approved"
+                    ng-click="approveScene(scene, false)"
+                    style="opacity:0.6;">
+              ✓ Approved
+            </button>
+            <button class="btn btn-regen btn-sm"
+                    ng-if="scene.image_filename"
+                    ng-click="openRegenModal(scene)">
+              ↻ Regenerate
+            </button>
+            <button class="btn btn-regen btn-sm"
+                    ng-if="!scene.image_filename"
+                    ng-click="generateSceneImage(scene)">
+              Generate image
+            </button>
+            <button class="btn btn-ghost btn-sm"
+                    ng-if="scene.image_filename"
+                    ng-click="downloadImage(scene)"
+                    style="margin-left:auto;padding:3px 8px;font-size:11px;">
+              ↓ Image
+            </button>
+            <span style="font-size:10px;color:var(--text-muted);" ng-if="scene.generation_count && !scene.image_filename">
+              Gen {{ scene.generation_count }}
+            </span>
+          </div>
+          <div ng-if="scene.image_filename" style="display:flex;align-items:center;gap:8px;padding:8px 14px 12px;border-top:1px solid var(--border);">
+            <span style="font-size:10px;color:var(--text-muted);letter-spacing:0.06em;text-transform:uppercase;white-space:nowrap;">Clip</span>
+            <input type="range" min="3" max="15" step="1" ng-model="scene.clip_duration"
+                   ng-change="setClipDuration(scene)" style="flex:1;" />
+            <span style="font-size:11px;color:var(--gold);min-width:24px;">{{ scene.clip_duration || 3 }}s</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="btn-row" style="margin-top:24px;">
+        <button class="btn btn-primary"
+                ng-disabled="approvedCount() === 0"
+                ng-click="step = 'complete'">
+          Finish → {{ approvedCount() }} scene(s) approved
+        </button>
+        <button class="btn btn-outline" ng-click="generateAllImages()">
+          ↻ Regenerate all missing
+        </button>
+      </div>
+    </div>
+
+    <div ng-show="step === 'complete'">
+      <h2 class="page-title" style="margin-bottom:4px;">{{ session.video_title }}</h2>
+      <p class="page-sub">{{ approvedCount() }} approved scene(s) · {{ session.overall_mood }}</p>
+
+      <div class="filmstrip">
+        <div class="filmstrip-frame" ng-repeat="scene in session.scenes" ng-if="scene.approved">
+          <img ng-src="{{ imageUrl(scene) }}" alt="{{ scene.title }}" />
+          <div class="filmstrip-caption">Scene {{ $index + 1 }} · {{ scene.title }}</div>
+          <div style="display:flex;gap:6px;margin-top:6px;">
+            <button class="btn btn-ghost btn-sm"
+                    ng-click="downloadImage(scene)"
+                    style="flex:1;font-size:10px;padding:4px 0;">
+              ↓ Image
+            </button>
+            <button ng-if="clipUrl(scene)" class="btn btn-ghost btn-sm"
+                    ng-click="downloadClip(scene)"
+                    style="flex:1;font-size:10px;padding:4px 0;">
+              ↓ Clip {{ scene.clip_duration || 3 }}s
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:28px;">
+        <div class="card-title">Video assembly</div>
+
+        <div ng-if="videoSetup.error" class="alert alert-error" style="margin-bottom:16px;">{{ videoSetup.error }}</div>
+
+        <div ng-if="trustedVideoUrl" style="margin-bottom:16px;">
+          <video controls style="width:100%;border-radius:8px;background:#000;" ng-src="{{ trustedVideoUrl }}"></video>
+        </div>
+
+        <div class="btn-row" style="margin-bottom:8px;">
+          <button class="btn btn-primary" ng-click="generateVideo()" ng-disabled="videoSetup.loading">
+            <span ng-if="!videoSetup.loading && !videoUrl()">◈ Generate video</span>
+            <span ng-if="!videoSetup.loading && videoUrl()">↻ Regenerate video</span>
+            <span ng-if="videoSetup.loading">
+              <span class="spinner" style="width:13px;height:13px;border-width:1.5px;display:inline-block;"></span>
+              &nbsp;Generating in parallel…
+            </span>
+          </button>
+          <button ng-if="videoUrl()" class="btn btn-outline" ng-click="downloadVideo()">
+            ↓ Download MP4
+          </button>
+        </div>
+        <p style="font-size:11px;color:var(--text-muted);margin-top:4px;">
+          Kling o3 via fal.ai · clips generated in parallel · lengths set per scene in Images step · requires <code>FAL_KEY</code>
+        </p>
+      </div>
+
+      <div class="next-steps">
+        <h3>What comes next</h3>
+        <div class="next-step-item">
+          <div class="next-step-num">1</div>
+          <div class="next-step-text">
+            <strong>Video assembly</strong>
+            Each approved scene image becomes a 3–15 second clip via Kling o3. Camera movement, depth, and object motion are applied per scene.
+          </div>
+        </div>
+        <div class="next-step-item">
+          <div class="next-step-num">2</div>
+          <div class="next-step-text">
+            <strong>Scene transitions &amp; music</strong>
+            Clips are joined with curated transitions (cross-dissolve, wipe) and an AI-selected or uploaded music track is layered beneath.
+          </div>
+        </div>
+        <div class="next-step-item">
+          <div class="next-step-num">3</div>
+          <div class="next-step-text">
+            <strong>Text overlays &amp; export</strong>
+            Optional product name, tagline, and CTA overlays are added. Final export as MP4 at 1080p (landscape) or 9:16 (Reels/TikTok crop).
+          </div>
+        </div>
+      </div>
+
+      <div class="btn-row" style="margin-top:24px;">
+        <button class="btn btn-outline" ng-click="step = 'images'">&larr; Back to images</button>
+        <button class="btn btn-ghost" ng-click="restart()">Start new pipeline</button>
+      </div>
+    </div>
+
+  </main>
+</div>
+
+<div class="modal-backdrop" ng-if="regenModal.open">
+  <div class="modal">
+    <h3>Regenerate image</h3>
+    <p>Optionally describe what to change — different lighting, composition, or mood. Leave blank to regenerate with the same brief.</p>
+    <div class="form-group">
+      <label class="form-label">Creative direction (optional)</label>
+      <textarea class="form-control" rows="3"
+        placeholder="e.g. More dramatic lighting, wider shot, show the room more…"
+        ng-model="regenModal.note"></textarea>
+    </div>
+    <div class="btn-row">
+      <button class="btn btn-primary" ng-click="confirmRegen()">↻ Regenerate</button>
+      <button class="btn btn-outline" ng-click="closeRegenModal()">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://ajax.googleapis.com/ajax/libs/angularjs/1.8.3/angular.min.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
