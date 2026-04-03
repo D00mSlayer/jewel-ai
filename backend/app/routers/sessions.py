@@ -51,7 +51,9 @@ async def create_session(
     jewellery_description: Optional[str] = Form(None),
     jewellery_match_spec: Optional[str] = Form(None),
 ):
-    session = db.create_session(brief=brief, num_scenes=num_scenes, brand_style=brand_style)
+    session = db.create_session(
+        brief=brief, num_scenes=num_scenes, brand_style=brand_style
+    )
     session["jewellery_only"] = jewellery_only
     session["parse_scenes"] = parse_scenes
     if mood_board:
@@ -67,7 +69,9 @@ async def create_session(
         session["product_image_mime"] = product_image.content_type or f"image/{ext}"
         if _fal.is_available():
             try:
-                session["product_fal_url"] = _fal.upload_image(data, session["product_image_mime"])
+                session["product_fal_url"] = _fal.upload_image(
+                    data, session["product_image_mime"]
+                )
                 log.info("Product image uploaded to fal CDN")
             except Exception as e:
                 log.warning("Could not upload product image to fal CDN: %s", e)

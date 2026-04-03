@@ -1,6 +1,3 @@
-"""
-Image generation job logic — called by the worker process, not the API.
-"""
 import logging
 
 from app import db, storage
@@ -76,5 +73,7 @@ def run_image_job(job_id: str) -> None:
         sess["status"] = "images_in_progress"
         db.save_session(sess)
 
-    db.image_job_update(job_id, status="complete", image_filename=filename, message="Image ready")
+    db.image_job_update(
+        job_id, status="complete", image_filename=filename, message="Image ready"
+    )
     log.info("Image job %s complete: %s", job_id, filename)

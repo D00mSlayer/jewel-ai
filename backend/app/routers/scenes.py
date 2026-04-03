@@ -33,7 +33,9 @@ def generate_image(session_id: str, scene_id: str):
         raise HTTPException(404, "Scene not found")
 
     job_id = str(uuid.uuid4())
-    db.image_job_create(job_id, session_id, scene_id, f"Queued — {scene.get('title', scene_id)}")
+    db.image_job_create(
+        job_id, session_id, scene_id, f"Queued — {scene.get('title', scene_id)}"
+    )
     return {"job_id": job_id, "scene_id": scene_id}
 
 
@@ -47,7 +49,10 @@ def regenerate_image(session_id: str, scene_id: str):
         raise HTTPException(404, "Scene not found")
 
     job_id = str(uuid.uuid4())
-    db.image_job_create(job_id, session_id, scene_id, f"Queued — regenerating {scene.get('title', scene_id)}")
+    db.image_job_create(
+        job_id, session_id, scene_id,
+        f"Queued — regenerating {scene.get('title', scene_id)}",
+    )
     return {"job_id": job_id, "scene_id": scene_id}
 
 

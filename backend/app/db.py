@@ -8,7 +8,9 @@ import psycopg2.pool
 
 from app.config import settings
 
-_pool = psycopg2.pool.ThreadedConnectionPool(minconn=2, maxconn=10, dsn=settings.database_url)
+_pool = psycopg2.pool.ThreadedConnectionPool(
+    minconn=2, maxconn=10, dsn=settings.database_url
+)
 
 
 @contextmanager
@@ -71,7 +73,8 @@ def init_db() -> None:
             """)
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS scenes (
-                    session_id          TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+                    session_id          TEXT NOT NULL
+                        REFERENCES sessions(session_id) ON DELETE CASCADE,
                     id                  TEXT NOT NULL,
                     position            INT NOT NULL DEFAULT 0,
                     title               TEXT NOT NULL DEFAULT '',
@@ -94,7 +97,8 @@ def init_db() -> None:
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS image_jobs (
                     job_id          TEXT PRIMARY KEY,
-                    session_id      TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+                    session_id      TEXT NOT NULL
+                        REFERENCES sessions(session_id) ON DELETE CASCADE,
                     scene_id        TEXT NOT NULL,
                     status          TEXT NOT NULL DEFAULT 'pending',
                     message         TEXT,
@@ -106,7 +110,8 @@ def init_db() -> None:
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS video_jobs (
                     job_id                  TEXT PRIMARY KEY,
-                    session_id              TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+                    session_id              TEXT NOT NULL
+                        REFERENCES sessions(session_id) ON DELETE CASCADE,
                     video_backend           TEXT NOT NULL,
                     status                  TEXT NOT NULL DEFAULT 'pending',
                     message                 TEXT,
@@ -119,8 +124,6 @@ def init_db() -> None:
                 )
             """)
 
-
-# ── Advisory lock ─────────────────────────────────────────────────────────────
 
 def _lock_id(session_id: str) -> int:
     return int(hashlib.sha256(session_id.encode()).hexdigest()[:15], 16) % (2**62)
@@ -148,8 +151,6 @@ def session_lock(session_id: str):
     finally:
         _pool.putconn(conn)
 
-
-# ── Sessions ──────────────────────────────────────────────────────────────────
 
 def create_session(
     brief: str,
@@ -189,11 +190,13 @@ def get_session(session_id: str) -> Optional[dict]:
     with _get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT session_id, created_at, brief, num_scenes, brand_style, mood_board,
-                       jewellery_only, parse_scenes, product_image_filename, product_image_mime,
-                       product_fal_url, jewellery_type, jewellery_type_display, product_description,
-                       product_match_spec, global_style, video_title, overall_mood,
-                       status, video_backend, final_video_filename
+                SELECT session_id, created_at, brief, num_scenes,
+                       brand_style, mood_board, jewellery_only, parse_scenes,
+                       product_image_filename, product_image_mime,
+                       product_fal_url, jewellery_type, jewellery_type_display,
+                       product_description, product_match_spec, global_style,
+                       video_title, overall_mood, status, video_backend,
+                       final_video_filename
                 FROM sessions WHERE session_id = %s
             """, (session_id,))
             row = cur.fetchone()
@@ -223,9 +226,11 @@ def save_session(session: dict) -> None:
             cur.execute("""
                 INSERT INTO sessions (
                     session_id, brief, num_scenes, brand_style, mood_board,
-                    jewellery_only, parse_scenes, product_image_filename, product_image_mime,
-                    product_fal_url, jewellery_type, jewellery_type_display, product_description,
-                    product_match_spec, global_style, video_title, overall_mood,
+                    jewellery_only, parse_scenes,
+                    product_image_filename, product_image_mime,
+                    product_fal_url, jewellery_type, jewellery_type_display,
+                    product_description, product_match_spec, global_style,
+                    video_title, overall_mood,
                     status, video_backend, final_video_filename
                 ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 ON CONFLICT (session_id) DO UPDATE SET
@@ -317,7 +322,6 @@ def save_session(session: dict) -> None:
                     scene.get("clip_filename"),
                 ))
 
-            # Remove scenes that no longer exist in this session
             if scenes:
                 cur.execute(
                     "DELETE FROM scenes WHERE session_id = %s AND id != ALL(%s)",
@@ -326,8 +330,6 @@ def save_session(session: dict) -> None:
             else:
                 cur.execute("DELETE FROM scenes WHERE session_id = %s", (sid,))
 
-
-# ── Image jobs ────────────────────────────────────────────────────────────────
 
 def image_job_create(job_id: str, session_id: str, scene_id: str, message: str) -> None:
     with _get_conn() as conn:
@@ -360,7 +362,8 @@ def image_job_update(job_id: str, **kwargs) -> None:
     with _get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                f"UPDATE image_jobs SET updated_at = NOW(), {set_clause} WHERE job_id = %s",
+                f"UPDATE image_jobs SET updated_at = NOW(), {set_clause}"
+                " WHERE job_id = %s",
                 [*updates.values(), job_id],
             )
 
@@ -381,13 +384,12 @@ def claim_pending_image_job() -> Optional[dict]:
                 return None
             job = dict(zip([d[0] for d in cur.description], row))
             cur.execute(
-                "UPDATE image_jobs SET status = 'running', updated_at = NOW() WHERE job_id = %s",
+                "UPDATE image_jobs SET status = 'running',"
+                " updated_at = NOW() WHERE job_id = %s",
                 (job["job_id"],),
             )
     return job
 
-
-# ── Video jobs ────────────────────────────────────────────────────────────────
 
 def video_job_create(
     job_id: str,
@@ -400,7 +402,9 @@ def video_job_create(
     with _get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                INSERT INTO video_jobs (job_id, session_id, video_backend, total, message, skipped_scene_ids)
+                INSERT INTO video_jobs
+                    (job_id, session_id, video_backend, total,
+                     message, skipped_scene_ids)
                 VALUES (%s, %s, %s, %s, %s, %s)
             """, (job_id, session_id, video_backend, total, message, skipped_scene_ids))
 
@@ -428,7 +432,8 @@ def video_job_update(job_id: str, **kwargs) -> None:
     with _get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                f"UPDATE video_jobs SET updated_at = NOW(), {set_clause} WHERE job_id = %s",
+                f"UPDATE video_jobs SET updated_at = NOW(), {set_clause}"
+                " WHERE job_id = %s",
                 [*updates.values(), job_id],
             )
 
@@ -450,7 +455,8 @@ def claim_pending_video_job() -> Optional[dict]:
                 return None
             job = dict(zip([d[0] for d in cur.description], row))
             cur.execute(
-                "UPDATE video_jobs SET status = 'running', updated_at = NOW() WHERE job_id = %s",
+                "UPDATE video_jobs SET status = 'running',"
+                " updated_at = NOW() WHERE job_id = %s",
                 (job["job_id"],),
             )
     return job

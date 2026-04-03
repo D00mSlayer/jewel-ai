@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""
-Job worker — polls Postgres for pending image and video jobs and processes them.
-Run alongside the FastAPI app: python worker.py
-
-Multiple worker instances are safe via FOR UPDATE SKIP LOCKED.
-"""
 import logging
 import time
 from pathlib import Path
@@ -38,7 +32,11 @@ def main() -> None:
 
             job = db.claim_pending_video_job()
             if job:
-                log.info("Claimed video job %s (backend=%s)", job["job_id"], job["video_backend"])
+                log.info(
+                    "Claimed video job %s (backend=%s)",
+                    job["job_id"],
+                    job["video_backend"],
+                )
                 run_video_job(job["job_id"])
                 continue
 

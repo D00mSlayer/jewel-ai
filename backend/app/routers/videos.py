@@ -29,7 +29,10 @@ def generate_video(session_id: str):
         if not _fal.is_available():
             raise HTTPException(400, "FAL_KEY is required for Kling/fal.ai generation.")
 
-    approved = [s for s in session["scenes"] if s.get("approved") and s.get("image_filename")]
+    approved = [
+        s for s in session["scenes"]
+        if s.get("approved") and s.get("image_filename")
+    ]
     skipped = [
         s["id"] for s in session["scenes"]
         if s.get("approved") and not s.get("image_filename")
@@ -52,7 +55,9 @@ def generate_video(session_id: str):
         message=f"Queued — {len(approved)} clips via {backend_label}…",
         skipped_scene_ids=skipped,
     )
-    log.info("Queued video job %s (%s, %d scenes)", job_id, backend_label, len(approved))
+    log.info(
+        "Queued video job %s (%s, %d scenes)", job_id, backend_label, len(approved)
+    )
     return {"job_id": job_id, "total": len(approved), "skipped_scenes": skipped}
 
 

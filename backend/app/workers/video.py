@@ -1,6 +1,3 @@
-"""
-Video clip generation and stitching — called by the worker process, not the API.
-"""
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -52,9 +49,14 @@ def run_video_job(job_id: str) -> None:
         db.video_job_update(job_id, status="error", message="Session not found")
         return
 
-    approved = [s for s in session["scenes"] if s.get("approved") and s.get("image_filename")]
+    approved = [
+        s for s in session["scenes"]
+        if s.get("approved") and s.get("image_filename")
+    ]
     if not approved:
-        db.video_job_update(job_id, status="error", message="No approved scenes with images")
+        db.video_job_update(
+            job_id, status="error", message="No approved scenes with images"
+        )
         return
 
     total = len(approved)
@@ -74,12 +76,19 @@ def run_video_job(job_id: str) -> None:
             global_style=session.get("global_style"),
         )
         clip_duration = int(scene.get("clip_duration") or 6)
-        log.info("Scene %s: backend=%s duration=%ds", scene["id"], video_backend, clip_duration)
+        log.info(
+            "Scene %s: backend=%s duration=%ds",
+            scene["id"], video_backend, clip_duration,
+        )
 
         if video_backend == "veo":
-            video_bytes = _veo.generate_video_clip(img_bytes, mime, prompt, clip_duration=clip_duration)
+            video_bytes = _veo.generate_video_clip(
+                img_bytes, mime, prompt, clip_duration=clip_duration
+            )
         else:
-            video_bytes = _fal.generate_video_clip(img_bytes, mime, prompt, clip_duration=clip_duration)
+            video_bytes = _fal.generate_video_clip(
+                img_bytes, mime, prompt, clip_duration=clip_duration
+            )
 
         clip_filename = storage.save_video_clip(session_id, scene["id"], video_bytes)
         with done_lock:
@@ -107,7 +116,10 @@ def run_video_job(job_id: str) -> None:
                     log.error("Clip failed for %s: %s", s["id"], exc)
 
         if errors:
-            db.video_job_update(job_id, status="error", message="Some clips failed: " + " | ".join(errors))
+            db.video_job_update(
+                job_id, status="error",
+                message="Some clips failed: " + " | ".join(errors),
+            )
             return
 
         clip_filenames: list[str] = []

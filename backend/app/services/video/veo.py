@@ -14,7 +14,7 @@ VIDEO_MODEL = "veo-3.1-lite-generate-preview"
 _POLL_INTERVAL = 15
 _POLL_TIMEOUT = 600
 _PROMPT_MAX_LEN = 4096
-_VALID_DURATIONS = [4, 6, 8]  # veo-3.1-lite only accepts these discrete values
+_VALID_DURATIONS = [4, 6, 8]
 
 
 def _snap_duration(seconds: int) -> int:
@@ -38,7 +38,9 @@ class VeoService(BaseVideoService):
         client = get_client()
         duration = _snap_duration(clip_duration)
 
-        log.info("Veo: starting generation duration=%ds model=%s", duration, VIDEO_MODEL)
+        log.info(
+            "Veo: starting generation duration=%ds model=%s", duration, VIDEO_MODEL
+        )
 
         operation = client.models.generate_videos(
             model=VIDEO_MODEL,

@@ -66,11 +66,18 @@ def generate_narrative(
     jewellery_name = jewellery_type_display or jewellery_type or "jewellery piece"
 
     if parse_scenes:
-        prompt = prompts.narrative_parse_scenes(brief, jewellery_name, product_description, brand_context)
+        prompt = prompts.narrative_parse_scenes(
+            brief, jewellery_name, product_description, brand_context
+        )
     elif jewellery_only:
-        prompt = prompts.narrative_jewellery_only(brief, num_scenes, jewellery_name, product_description, brand_context)
+        prompt = prompts.narrative_jewellery_only(
+            brief, num_scenes, jewellery_name, product_description, brand_context
+        )
     else:
-        prompt = prompts.narrative_lifestyle(brief, num_scenes, jewellery_name, product_description, brand_context, jewellery_type)
+        prompt = prompts.narrative_lifestyle(
+            brief, num_scenes, jewellery_name,
+            product_description, brand_context, jewellery_type,
+        )
 
     response = client.models.generate_content(
         model=TEXT_MODEL,

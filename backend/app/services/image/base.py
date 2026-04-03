@@ -6,8 +6,7 @@ from typing import Optional
 
 class BaseImageService(ABC):
     @abstractmethod
-    def is_available(self) -> bool:
-        """Return True when the provider is configured and ready to use."""
+    def is_available(self) -> bool: ...
 
     @abstractmethod
     def generate_scene_image(
@@ -26,5 +25,4 @@ class BaseImageService(ABC):
         brand_style: Optional[str] = None,
         mood_board: Optional[str] = None,
         global_style: Optional[str] = None,
-    ) -> tuple[bytes, str, str]:
-        """Generate a scene image. Returns (image_bytes, mime_type, prompt)."""
+    ) -> tuple[bytes, str, str]: ...

@@ -34,7 +34,9 @@ class FalService(BaseVideoService):
         if not self.is_available():
             raise ValueError("FAL_KEY is not set")
         image_fal_url = self.upload_image(image_bytes, mime_type)
-        duration = str(max(self.CLIP_DURATION_MIN, min(self.CLIP_DURATION_MAX, clip_duration)))
+        duration = str(
+            max(self.CLIP_DURATION_MIN, min(self.CLIP_DURATION_MAX, clip_duration))
+        )
         result = fal_client.subscribe(
             VIDEO_ENDPOINT,
             arguments={
