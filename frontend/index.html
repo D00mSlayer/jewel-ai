@@ -299,7 +299,7 @@
       <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:16px;margin-bottom:20px;">
         <div>
           <h2 class="page-title" style="margin-bottom:4px;">{{ session.video_title }}</h2>
-          <p class="page-sub" style="margin-bottom:0;">Approve each scene or regenerate with feedback.</p>
+          <p class="page-sub" style="margin-bottom:0;">Approve each scene or regenerate.</p>
           <div class="jewellery-tag" ng-if="session.jewellery_type_display">
             <span class="jewellery-tag-icon">◈</span>
             Identified: <strong>{{ session.jewellery_type_display }}</strong>
@@ -331,7 +331,7 @@
                ng-style="videoBackend==='veo' ? {'border-color':'var(--accent)','background':'rgba(212,175,55,.08)','color':'var(--accent)'} : {'border-color':'var(--border)','color':'var(--text-muted)'}"
                ng-click="setVideoBackend('veo')">
           <input type="radio" ng-model="videoBackend" value="veo" style="display:none;">
-          Veo 2 · Google · 5–8s
+          Veo 3.1 Lite · Google · 4–8s
         </label>
       </div>
 
@@ -389,7 +389,7 @@
             </button>
             <button class="btn btn-regen btn-sm"
                     ng-if="scene.image_filename"
-                    ng-click="openRegenModal(scene)">
+                    ng-click="regenerateScene(scene)">
               ↻ Regenerate
             </button>
             <button class="btn btn-regen btn-sm"
@@ -479,7 +479,7 @@
         </p>
       </div>
 
-      <div class="next-steps">
+      <!-- <div class="next-steps">
         <h3>What comes next</h3>
         <div class="next-step-item">
           <div class="next-step-num">1</div>
@@ -502,7 +502,7 @@
             Optional product name, tagline, and CTA overlays are added. Final export as MP4 at 1080p (landscape) or 9:16 (Reels/TikTok crop).
           </div>
         </div>
-      </div>
+      </div> -->
 
       <div class="btn-row" style="margin-top:24px;">
         <button class="btn btn-outline" ng-click="step = 'images'">&larr; Back to images</button>
@@ -511,23 +511,6 @@
     </div>
 
   </main>
-</div>
-
-<div class="modal-backdrop" ng-if="regenModal.open">
-  <div class="modal">
-    <h3>Regenerate image</h3>
-    <p>Optionally describe what to change — different lighting, composition, or mood. Leave blank to regenerate with the same brief.</p>
-    <div class="form-group">
-      <label class="form-label">Creative direction (optional)</label>
-      <textarea class="form-control" rows="3"
-        placeholder="e.g. More dramatic lighting, wider shot, show the room more…"
-        ng-model="regenModal.note"></textarea>
-    </div>
-    <div class="btn-row">
-      <button class="btn btn-primary" ng-click="confirmRegen()">↻ Regenerate</button>
-      <button class="btn btn-outline" ng-click="closeRegenModal()">Cancel</button>
-    </div>
-  </div>
 </div>
 
 <script src="https://ajax.googleapis.com/ajax/libs/angularjs/1.8.3/angular.min.js"></script>

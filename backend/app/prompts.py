@@ -204,8 +204,7 @@ def _exclusivity_line(jewellery_type: str | None) -> str:
     return _EXCLUSIVITY.get(
         (jewellery_type or "").lower(),
         (
-            f"She wears ONLY this {jewellery_type} and no other jewellery "
-            "of the same type."
+            f"She wears ONLY this {jewellery_type} and no other jewellery of the same type."
         )
         if jewellery_type
         else "",

@@ -28,12 +28,16 @@ angular.module('JewelAI', [])
   svc.getSession = function(id) { return $http.get(API_BASE + '/sessions/' + id); };
   svc.generateNarrative = function(id) { return $http.post(API_BASE + '/sessions/' + id + '/generate-narrative'); };
 
-  svc.generateImage = function(id, sceneId) {
-    return $http.post(API_BASE + '/sessions/' + id + '/scenes/' + sceneId + '/generate-image');
+  svc.generateImage = function(sessionId, sceneId) {
+    return $http.post(API_BASE + '/sessions/' + sessionId + '/scenes/' + sceneId + '/generate-image');
   };
 
-  svc.regenerateImage = function(id, sceneId, note) {
-    return $http.post(API_BASE + '/sessions/' + id + '/scenes/' + sceneId + '/regenerate', { note: note || null });
+  svc.regenerateImage = function(sessionId, sceneId) {
+    return $http.post(API_BASE + '/sessions/' + sessionId + '/scenes/' + sceneId + '/regenerate');
+  };
+
+  svc.imageJobStatus = function(sessionId, jobId) {
+    return $http.get(API_BASE + '/sessions/' + sessionId + '/image-job/' + jobId);
   };
 
   svc.generateVideo = function(id) {
@@ -79,7 +83,6 @@ function($scope, $timeout, $interval, $sce, ApiService) {
   $scope.busy = false;
   $scope.config = { fal_available: false, model_loaded: false, model_description: null };
   $scope.sceneUI = {};
-  $scope.regenModal = { open: false, scene: null, note: '' };
 
   $scope.form = {
     brief: '', num_scenes: 4, brand_style: '', mood_board: '',
@@ -89,7 +92,7 @@ function($scope, $timeout, $interval, $sce, ApiService) {
     jewelleryEditing: false,
   };
 
-  ApiService.getConfig().then(function(res)  {
+  ApiService.getConfig().then(function(res) {
     $scope.config = res.data;
   });
 
@@ -103,12 +106,15 @@ function($scope, $timeout, $interval, $sce, ApiService) {
   };
 
   function initSceneUI(scene) {
-    if (!$scope.sceneUI[scene.id]) $scope.sceneUI[scene.id] = { loading: false, editing: false, error: null };
+    if (!$scope.sceneUI[scene.id]) {
+      $scope.sceneUI[scene.id] = { loading: false, editing: false, error: null, poller: null };
+    }
   }
+
   function syncSession(serverSession) {
     $scope.session = serverSession;
     $scope.videoBackend = serverSession.video_backend || 'veo';
-    $scope.clipMin = $scope.videoBackend === 'veo' ? 5 : 3;
+    $scope.clipMin = $scope.videoBackend === 'veo' ? 4 : 3;
     $scope.clipMax = $scope.videoBackend === 'veo' ? 8 : 15;
     serverSession.scenes.forEach(function(scene) {
       scene.clip_duration = Math.max($scope.clipMin, Math.min($scope.clipMax, scene.clip_duration || $scope.clipMin));
@@ -188,21 +194,56 @@ function($scope, $timeout, $interval, $sce, ApiService) {
     });
   };
 
-  $scope.generateSceneImage = function(scene) {
-    const ui = $scope.sceneUI[scene.id];
-    if (ui.loading) return;
+  function _startImageJobPoller(scene, jobId) {
+    var ui = $scope.sceneUI[scene.id];
+    if (ui.poller) { $interval.cancel(ui.poller); ui.poller = null; }
     ui.loading = true;
+
+    ui.poller = $interval(function() {
+      ApiService.imageJobStatus($scope.session.session_id, jobId)
+        .then(function(res) {
+          var job = res.data;
+          if (job.status === 'complete') {
+            $interval.cancel(ui.poller); ui.poller = null;
+            scene.image_filename = job.image_filename;
+            scene.approved = false;
+            ui.loading = false;
+          } else if (job.status === 'error') {
+            $interval.cancel(ui.poller); ui.poller = null;
+            ui.loading = false;
+            ui.error = job.message || 'Image generation failed';
+          }
+        })
+        .catch(function() { /* ignore transient poll errors */ });
+    }, 3000);
+  }
+
+  $scope.generateSceneImage = function(scene) {
+    var ui = $scope.sceneUI[scene.id];
+    if (ui.loading) return;
     ui.error = null;
     scene.approved = false;
 
     ApiService.generateImage($scope.session.session_id, scene.id)
-      .then(function(res) {
-        var savedDuration = scene.clip_duration;
-        angular.extend(scene, res.data.scene);
-        if (savedDuration !== undefined) scene.clip_duration = savedDuration;
+      .then(function(res) { _startImageJobPoller(scene, res.data.job_id); })
+      .catch(function(err) {
         ui.loading = false;
-      })
-      .catch(function(err) { ui.loading = false; ui.error = (err.data && err.data.detail) || 'Image generation failed'; });
+        ui.error = (err.data && err.data.detail) || 'Failed to queue image generation';
+      });
+  };
+
+  $scope.regenerateScene = function(scene) {
+    var ui = $scope.sceneUI[scene.id];
+    if (ui.loading) return;
+    ui.error = null;
+    scene.approved = false;
+
+    ApiService.regenerateImage($scope.session.session_id, scene.id)
+      .then(function(res) { _startImageJobPoller(scene, res.data.job_id); })
+      .catch(function(err) {
+        ui.loading = false;
+        ui.error = (err.data && err.data.detail) || 'Failed to queue regeneration';
+      });
   };
 
   $scope.approveScene = function(scene, approved) {
@@ -213,21 +254,6 @@ function($scope, $timeout, $interval, $sce, ApiService) {
         if (withImages.length && withImages.every(s => s.approved))
           $timeout(() => { $scope.step = 'complete'; }, 600);
       });
-  };
-
-  $scope.openRegenModal = function(scene) { $scope.regenModal = { open: true, scene, note: '' }; };
-  $scope.closeRegenModal = function()       { $scope.regenModal.open = false; };
-
-  $scope.confirmRegen = function() {
-    const { scene, note } = $scope.regenModal;
-    $scope.regenModal.open = false;
-    const ui = $scope.sceneUI[scene.id];
-    ui.loading = true;
-    scene.approved = false;
-
-    ApiService.regenerateImage($scope.session.session_id, scene.id, note)
-      .then(function(res) { angular.extend(scene, res.data.scene); ui.loading = false; })
-      .catch(function(err) { ui.loading = false; ui.error = (err.data && err.data.detail) || 'Regeneration failed'; });
   };
 
   $scope.imageUrl = function(scene) {
@@ -242,13 +268,13 @@ function($scope, $timeout, $interval, $sce, ApiService) {
     ApiService.updateScene($scope.session.session_id, scene.id, { clip_duration: clamped });
   };
 
-  $scope.clipMin = 5;
+  $scope.clipMin = 4;
   $scope.clipMax = 8;
 
   $scope.setVideoBackend = function(backend) {
     if ($scope.videoBackend === backend) return;
     $scope.videoBackend = backend;
-    $scope.clipMin = backend === 'veo' ? 5 : 3;
+    $scope.clipMin = backend === 'veo' ? 4 : 3;
     $scope.clipMax = backend === 'veo' ? 8 : 15;
     var defaultDur = $scope.clipMin;
     $scope.session.scenes.forEach(function(scene) {
@@ -361,6 +387,9 @@ function($scope, $timeout, $interval, $sce, ApiService) {
   };
 
   $scope.restart = function() {
+    Object.values($scope.sceneUI).forEach(function(ui) {
+      if (ui.poller) { $interval.cancel(ui.poller); ui.poller = null; }
+    });
     if (_videoPoller) { $interval.cancel(_videoPoller); _videoPoller = null; }
     $scope.videoSetup = { active: false, loading: false, error: null, done: 0, total: 0, message: '' };
     $scope.step = 'input'; $scope.session = null; $scope.sceneUI = {}; $scope.error = null;

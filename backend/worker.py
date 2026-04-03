@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """
-Video job worker — polls Postgres for pending jobs and processes them.
+Job worker — polls Postgres for pending image and video jobs and processes them.
 Run alongside the FastAPI app: python worker.py
 
-Multiple worker instances can run in parallel safely via FOR UPDATE SKIP LOCKED.
+Multiple worker instances are safe via FOR UPDATE SKIP LOCKED.
 """
 import logging
-import os
 import time
+from pathlib import Path
 
 from dotenv import load_dotenv
 
-load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-import pipeline_service as pipeline
-import video_jobs
+from app import db  # noqa: E402
+from app.workers.image import run_image_job  # noqa: E402
+from app.workers.video import run_video_job  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -29,13 +30,19 @@ def main() -> None:
     log.info("Worker started — polling every %ds", POLL_INTERVAL)
     while True:
         try:
-            job = pipeline.claim_pending_job()
+            job = db.claim_pending_image_job()
             if job:
-                job_id = job["job_id"]
-                log.info("Claimed job %s (backend=%s)", job_id, job.get("video_backend", "fal"))
-                video_jobs.run_video_job(job_id)
-            else:
-                time.sleep(POLL_INTERVAL)
+                log.info("Claimed image job %s", job["job_id"])
+                run_image_job(job["job_id"])
+                continue
+
+            job = db.claim_pending_video_job()
+            if job:
+                log.info("Claimed video job %s (backend=%s)", job["job_id"], job["video_backend"])
+                run_video_job(job["job_id"])
+                continue
+
+            time.sleep(POLL_INTERVAL)
         except Exception as exc:
             log.error("Worker loop error: %s", exc)
             time.sleep(POLL_INTERVAL)

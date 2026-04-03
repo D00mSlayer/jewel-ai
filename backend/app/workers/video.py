@@ -1,18 +1,19 @@
 """
-Video clip generation and stitching logic.
-Called by the worker process — not by the FastAPI app directly.
+Video clip generation and stitching — called by the worker process, not the API.
 """
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Optional
 
-import fal_service as fal
-import pipeline_service as pipeline
-import prompts
-import veo_service as veo
+from app import db, prompts, storage
+from app.services.video.fal import FalService
+from app.services.video.veo import VeoService
 
 log = logging.getLogger(__name__)
+
+_fal = FalService()
+_veo = VeoService()
 
 
 def _clip_prompt(
@@ -37,36 +38,33 @@ def _clip_prompt(
 
 
 def run_video_job(job_id: str) -> None:
-    """Process a pending video job end-to-end. Called by the worker process."""
-    job = pipeline.job_get(job_id)
+    """Process a pending video job end-to-end."""
+    job = db.video_job_get(job_id)
     if not job:
-        log.error("Job %s not found", job_id)
+        log.error("Video job %s not found", job_id)
         return
 
     session_id = job["session_id"]
-    video_backend = job.get("video_backend", "fal")
+    video_backend = job["video_backend"]
 
-    session = pipeline.get_session(session_id)
+    session = db.get_session(session_id)
     if not session:
-        pipeline.job_update(job_id, status="error", message="Session not found")
+        db.video_job_update(job_id, status="error", message="Session not found")
         return
 
-    approved = [
-        s for s in session["scenes"]
-        if s.get("approved") and s.get("image_filename")
-    ]
+    approved = [s for s in session["scenes"] if s.get("approved") and s.get("image_filename")]
     if not approved:
-        pipeline.job_update(job_id, status="error", message="No approved scenes with images")
+        db.video_job_update(job_id, status="error", message="No approved scenes with images")
         return
 
     total = len(approved)
     jewellery_only = session.get("jewellery_only", False)
     done_lock = threading.Lock()
-    done_n = {"v": 0}
+    done_count = {"n": 0}
     results: dict[str, tuple[str, int]] = {}
 
     def _gen_one(scene: dict):
-        img_bytes = pipeline.get_image_bytes(session_id, scene["image_filename"])
+        img_bytes = storage.get_image_bytes(session_id, scene["image_filename"])
         mime = "image/png" if scene["image_filename"].endswith(".png") else "image/jpeg"
         prompt = _clip_prompt(
             scene,
@@ -75,29 +73,19 @@ def run_video_job(job_id: str) -> None:
             mood_board=session.get("mood_board"),
             global_style=session.get("global_style"),
         )
-        clip_duration = int(scene.get("clip_duration") or 3)
-        log.info(
-            "Scene %s: backend=%s clip_duration=%ds",
-            scene["id"],
-            video_backend,
-            clip_duration,
-        )
+        clip_duration = int(scene.get("clip_duration") or 6)
+        log.info("Scene %s: backend=%s duration=%ds", scene["id"], video_backend, clip_duration)
 
         if video_backend == "veo":
-            video_bytes = veo.generate_video_clip(
-                img_bytes, mime, prompt, clip_duration=clip_duration,
-            )
+            video_bytes = _veo.generate_video_clip(img_bytes, mime, prompt, clip_duration=clip_duration)
         else:
-            image_fal_url = fal.upload_image(img_bytes, mime)
-            video_bytes = fal.generate_video_clip(
-                image_fal_url, prompt, clip_duration=clip_duration,
-            )
+            video_bytes = _fal.generate_video_clip(img_bytes, mime, prompt, clip_duration=clip_duration)
 
-        clip_filename = pipeline.save_video_clip(session_id, scene["id"], video_bytes)
+        clip_filename = storage.save_video_clip(session_id, scene["id"], video_bytes)
         with done_lock:
-            done_n["v"] += 1
-            n = done_n["v"]
-            pipeline.job_update(
+            done_count["n"] += 1
+            n = done_count["n"]
+            db.video_job_update(
                 job_id,
                 done=n,
                 message=f"Clip {n}/{total} ready — {scene.get('title', scene['id'])}",
@@ -119,11 +107,7 @@ def run_video_job(job_id: str) -> None:
                     log.error("Clip failed for %s: %s", s["id"], exc)
 
         if errors:
-            pipeline.job_update(
-                job_id,
-                status="error",
-                message="Some clips failed: " + " | ".join(errors),
-            )
+            db.video_job_update(job_id, status="error", message="Some clips failed: " + " | ".join(errors))
             return
 
         clip_filenames: list[str] = []
@@ -134,24 +118,24 @@ def run_video_job(job_id: str) -> None:
                 clip_filenames.append(fname)
                 clip_durations.append(dur)
 
-        with pipeline.session_lock(session_id):
-            sess = pipeline.get_session(session_id)
+        with db.session_lock(session_id):
+            sess = db.get_session(session_id)
             for s in sess["scenes"]:
                 if s["id"] in results:
                     s["clip_filename"] = results[s["id"]][0]
-            pipeline.save_session(sess)
+            db.save_session(sess)
 
-        pipeline.job_update(job_id, message="Stitching clips…")
-        final_filename = pipeline.stitch_video_clips(
-            session_id, clip_filenames, clip_durations=clip_durations,
+        db.video_job_update(job_id, message="Stitching clips…")
+        final_filename = storage.stitch_video_clips(
+            session_id, clip_filenames, clip_durations=clip_durations
         )
 
-        with pipeline.session_lock(session_id):
-            sess = pipeline.get_session(session_id)
+        with db.session_lock(session_id):
+            sess = db.get_session(session_id)
             sess["final_video_filename"] = final_filename
-            pipeline.save_session(sess)
+            db.save_session(sess)
 
-        pipeline.job_update(
+        db.video_job_update(
             job_id,
             status="complete",
             done=total,
@@ -161,4 +145,4 @@ def run_video_job(job_id: str) -> None:
 
     except Exception as exc:
         log.error("Video job %s crashed: %s", job_id, exc)
-        pipeline.job_update(job_id, status="error", message=str(exc))
+        db.video_job_update(job_id, status="error", message=str(exc))
