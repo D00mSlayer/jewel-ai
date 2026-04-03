@@ -319,7 +319,23 @@
         <div class="progress-bar-fill" style="width: {{ progressPct() }}%"></div>
       </div>
 
-      <div class="narrative-grid" style="margin-top:20px;">
+      <div style="display:flex;align-items:center;gap:10px;margin:20px 0 16px;">
+        <span style="font-size:11px;color:var(--text-muted);letter-spacing:0.06em;text-transform:uppercase;">Video backend</span>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;font-size:12px;padding:5px 12px;border-radius:6px;border:1px solid;transition:all .15s;"
+               ng-style="videoBackend==='fal' ? {'border-color':'var(--accent)','background':'rgba(212,175,55,.08)','color':'var(--accent)'} : {'border-color':'var(--border)','color':'var(--text-muted)'}"
+               ng-click="setVideoBackend('fal')">
+          <input type="radio" ng-model="videoBackend" value="fal" style="display:none;">
+          Kling · fal.ai · 3–15s
+        </label>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;font-size:12px;padding:5px 12px;border-radius:6px;border:1px solid;transition:all .15s;"
+               ng-style="videoBackend==='veo' ? {'border-color':'var(--accent)','background':'rgba(212,175,55,.08)','color':'var(--accent)'} : {'border-color':'var(--border)','color':'var(--text-muted)'}"
+               ng-click="setVideoBackend('veo')">
+          <input type="radio" ng-model="videoBackend" value="veo" style="display:none;">
+          Veo 2 · Google · 5–8s
+        </label>
+      </div>
+
+      <div class="narrative-grid" style="margin-top:0;">
         <div class="scene-card"
              ng-repeat="scene in session.scenes"
              ng-class="{ approved: scene.approved }">
@@ -393,8 +409,8 @@
           </div>
           <div ng-if="scene.image_filename" style="display:flex;align-items:center;gap:8px;padding:8px 14px 12px;border-top:1px solid var(--border);">
             <span style="font-size:10px;color:var(--text-muted);letter-spacing:0.06em;text-transform:uppercase;white-space:nowrap;">Clip</span>
-            <input type="range" min="3" max="15" step="1" ng-model="scene.clip_duration"
-                   ng-change="setClipDuration(scene)" style="flex:1;" />
+            <input type="range" min="{{ clipMin }}" max="{{ clipMax }}" step="1"
+                   ng-model="scene.clip_duration" ng-change="setClipDuration(scene)" style="flex:1;" />
             <span style="font-size:11px;color:var(--gold);min-width:24px;">{{ scene.clip_duration || 3 }}s</span>
           </div>
         </div>
@@ -458,7 +474,8 @@
           </button>
         </div>
         <p style="font-size:11px;color:var(--text-muted);margin-top:4px;">
-          Kling o3 via fal.ai · clips generated in parallel · lengths set per scene in Images step · requires <code>FAL_KEY</code>
+          <span ng-if="videoBackend==='fal'">Kling o3 via fal.ai · backend set in Images step</span>
+          <span ng-if="videoBackend==='veo'">Veo 2 via Google AI · backend set in Images step</span>
         </p>
       </div>
 

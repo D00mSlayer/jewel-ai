@@ -1,22 +1,20 @@
 import logging
 import os
-import threading
 import uuid as _uuid
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Optional
 
 from dotenv import load_dotenv
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import fal_service as fal
 import gemini_service as gemini
 import pipeline_service as pipeline
-import prompts
+import veo_service as veo
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
@@ -31,43 +29,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-MODEL_DIR = os.path.join(os.path.dirname(__file__), "model")
-
-_model_bytes: bytes | None = None
-_model_mime: str | None = None
-_model_description: str | None = None
-
-
-def _load_model() -> None:
-    global _model_bytes, _model_mime, _model_description
-    for ext in ("png", "jpg", "jpeg", "webp"):
-        path = os.path.join(MODEL_DIR, f"model.{ext}")
-        if os.path.exists(path):
-            with open(path, "rb") as f:
-                _model_bytes = f.read()
-            _model_mime = f"image/{'jpeg' if ext in ('jpg', 'jpeg') else ext}"
-            try:
-                _model_description = gemini.analyze_model_portrait(
-                    _model_bytes,
-                    _model_mime,
-                )
-                log.info("Model reference loaded: %s", _model_description)
-            except Exception as e:
-                log.warning("Could not analyze model portrait: %s", e)
-            return
-    log.info(
-        "No model reference image found in backend/model/ — "
-        "scenes will use generic model description"
-    )
-
-
-_load_model()
-
 
 class SceneUpdate(BaseModel):
     description: Optional[str] = None
     approved: Optional[bool] = None
     clip_duration: Optional[int] = None
+
+
+class VideoBackendRequest(BaseModel):
+    video_backend: str  # "fal" or "veo"
 
 
 class RegenerateRequest(BaseModel):
@@ -90,19 +60,12 @@ def _run_image_generation(
         )
         product_mime = session["product_image_mime"]
 
-    model_bytes = None if jewellery_only else _model_bytes
-    model_mime = None if jewellery_only else _model_mime
-    model_desc = None if jewellery_only else _model_description
-
     return gemini.generate_scene_image(
         scene=scene,
         product_description=product_desc,
         product_match_spec=session.get("product_match_spec"),
         product_image_bytes=product_bytes,
         product_mime_type=product_mime,
-        model_image_bytes=model_bytes,
-        model_mime_type=model_mime,
-        model_description=model_desc,
         regeneration_note=note,
         jewellery_only=jewellery_only,
         jewellery_type=session.get("jewellery_type"),
@@ -145,11 +108,7 @@ async def analyze_product(product_image: UploadFile = File(...)):
 
 @app.get("/api/config")
 def get_config():
-    return {
-        "image_backend": "gemini",
-        "model_loaded": _model_bytes is not None,
-        "model_description": _model_description,
-    }
+    return {"image_backend": "gemini"}
 
 
 @app.post("/api/sessions")
@@ -259,7 +218,7 @@ def generate_narrative(session_id: str):
         scene.setdefault("image_prompt", None)
         scene.setdefault("approved", False)
         scene.setdefault("generation_count", 0)
-        scene.setdefault("clip_duration", 3)
+        scene.setdefault("clip_duration", 5)
 
     session["status"] = "narrative_generated"
     pipeline.save_session(session)
@@ -338,10 +297,14 @@ def update_scene(session_id: str, scene_id: str, update: SceneUpdate):
         if update.approved is not None:
             scene["approved"] = update.approved
         if update.clip_duration is not None:
-            scene["clip_duration"] = max(
-                fal.CLIP_DURATION_MIN,
-                min(fal.CLIP_DURATION_MAX, update.clip_duration),
+            backend = session.get("video_backend", "fal")
+            dur_min = (
+                veo.CLIP_DURATION_MIN if backend == "veo" else fal.CLIP_DURATION_MIN
             )
+            dur_max = (
+                veo.CLIP_DURATION_MAX if backend == "veo" else fal.CLIP_DURATION_MAX
+            )
+            scene["clip_duration"] = max(dur_min, min(dur_max, update.clip_duration))
 
         scenes_with_images = [s for s in session["scenes"] if s.get("image_filename")]
         if scenes_with_images and all(s["approved"] for s in scenes_with_images):
@@ -351,170 +314,54 @@ def update_scene(session_id: str, scene_id: str, update: SceneUpdate):
     return scene
 
 
+@app.patch("/api/sessions/{session_id}/video-backend")
+def set_video_backend(session_id: str, body: VideoBackendRequest):
+    if body.video_backend not in ("fal", "veo"):
+        raise HTTPException(400, "video_backend must be 'fal' or 'veo'")
+    with pipeline.session_lock(session_id):
+        session = pipeline.get_session(session_id)
+        if not session:
+            raise HTTPException(404, "Session not found")
+        session["video_backend"] = body.video_backend
+        # Clamp existing clip durations to the new backend's range
+        dur_min = (
+            veo.CLIP_DURATION_MIN
+            if body.video_backend == "veo"
+            else fal.CLIP_DURATION_MIN
+        )
+        dur_max = (
+            veo.CLIP_DURATION_MAX
+            if body.video_backend == "veo"
+            else fal.CLIP_DURATION_MAX
+        )
+        for scene in session["scenes"]:
+            if scene.get("clip_duration") is not None:
+                scene["clip_duration"] = max(
+                    dur_min,
+                    min(dur_max, scene["clip_duration"]),
+                )
+        pipeline.save_session(session)
+    return {"video_backend": body.video_backend}
+
+
 @app.get("/api/sessions/{session_id}/images/{filename}")
 def serve_image(session_id: str, filename: str, download: bool = False):
-    path = pipeline.get_image_path(session_id, filename)
-    if not os.path.exists(path):
-        raise HTTPException(404, "Image not found")
-    headers = (
-        {"Content-Disposition": f'attachment; filename="{filename}"'}
-        if download
-        else {}
-    )
-    return FileResponse(path, headers=headers)
-
-
-_video_jobs: dict[str, dict] = {}
-_video_jobs_lock = threading.Lock()
-
-
-def _job_update(job_id: str, **kwargs) -> None:
-    with _video_jobs_lock:
-        _video_jobs[job_id].update(kwargs)
-
-
-def _clip_prompt(
-    scene: dict,
-    jewellery_only: bool = False,
-    brand_style: Optional[str] = None,
-    mood_board: Optional[str] = None,
-    global_style: Optional[str] = None,
-) -> str:
-    placement = scene.get("jewellery_placement", "")
-    brand_parts = []
-    if global_style:
-        brand_parts.append(f"Visual style: {global_style}.")
-    if brand_style:
-        brand_parts.append(f"Brand tone: {brand_style}.")
-    if mood_board:
-        brand_parts.append(f"Mood board: {mood_board}.")
-    brand_suffix = (" " + " ".join(brand_parts)) if brand_parts else ""
-
-    if jewellery_only:
-        return prompts.video_clip_jewellery_only(scene, placement, brand_suffix)
-    return prompts.video_clip_lifestyle(scene, placement, brand_suffix)
-
-
-def _run_video_job(
-    job_id: str,
-    session_id: str,
-    session: dict,
-    approved: list[dict],
-) -> None:
-    total = len(approved)
-    jewellery_only = session.get("jewellery_only", False)
-    done_lock = threading.Lock()
-    done_n = {"v": 0}
-    results: dict[str, tuple[str, int]] = {}
-
-    def _gen_one(scene: dict):
-        img_path = pipeline.get_image_path(session_id, scene["image_filename"])
-        with open(img_path, "rb") as f:
-            img_bytes = f.read()
-        mime = "image/png" if scene["image_filename"].endswith(".png") else "image/jpeg"
-        image_fal_url = fal.upload_image(img_bytes, mime)
-        prompt = _clip_prompt(
-            scene,
-            jewellery_only=jewellery_only,
-            brand_style=session.get("brand_style"),
-            mood_board=session.get("mood_board"),
-            global_style=session.get("global_style"),
-        )
-        clip_duration = int(scene.get("clip_duration") or 3)
-        log.info(
-            "Scene %s: clip_duration=%ds (raw value in session: %r)",
-            scene["id"],
-            clip_duration,
-            scene.get("clip_duration"),
-        )
-        video_bytes = fal.generate_video_clip(
-            image_fal_url,
-            prompt,
-            clip_duration=clip_duration,
-        )
-        clip_filename = pipeline.save_video_clip(session_id, scene["id"], video_bytes)
-        with done_lock:
-            done_n["v"] += 1
-            n = done_n["v"]
-            _job_update(
-                job_id,
-                done=n,
-                message=f"Clip {n}/{total} ready — {scene.get('title', scene['id'])}",
-            )
-        log.info("Clip saved: %s (%ds)", clip_filename, clip_duration)
-        return scene["id"], clip_filename, clip_duration
-
-    try:
-        errors: list[str] = []
-        with ThreadPoolExecutor(max_workers=min(4, total)) as pool:
-            future_map = {pool.submit(_gen_one, s): s for s in approved}
-            for fut in as_completed(future_map):
-                try:
-                    sid, fname, dur = fut.result()
-                    results[sid] = (fname, dur)
-                except Exception as exc:
-                    s = future_map[fut]
-                    errors.append(f"{s['id']}: {exc}")
-                    log.error("Clip failed for %s: %s", s["id"], exc)
-
-        if errors:
-            _job_update(
-                job_id,
-                status="error",
-                message="Some clips failed: " + " | ".join(errors),
-            )
-            return
-
-        clip_filenames = []
-        clip_durations: list[int] = []
-        for s in approved:
-            if s["id"] in results:
-                fname, dur = results[s["id"]]
-                clip_filenames.append(fname)
-                clip_durations.append(dur)
-
-        with pipeline.session_lock(session_id):
-            sess = pipeline.get_session(session_id)
-            for s in sess["scenes"]:
-                if s["id"] in results:
-                    s["clip_filename"] = results[s["id"]][0]
-            pipeline.save_session(sess)
-
-        _job_update(job_id, message="Stitching clips…")
-        final_filename = pipeline.stitch_video_clips(
-            session_id,
-            clip_filenames,
-            clip_durations=clip_durations,
-        )
-
-        with pipeline.session_lock(session_id):
-            sess = pipeline.get_session(session_id)
-            sess["final_video_filename"] = final_filename
-            pipeline.save_session(sess)
-
-        _job_update(
-            job_id,
-            status="complete",
-            done=total,
-            message="Done!",
-            final_video_filename=final_filename,
-        )
-
-    except Exception as exc:
-        log.error("Video job %s crashed: %s", job_id, exc)
-        _job_update(job_id, status="error", message=str(exc))
-
+    url = pipeline.get_image_presigned_url(session_id, filename, download=download)
+    return RedirectResponse(url)
 
 @app.post("/api/sessions/{session_id}/generate-video")
 def generate_video(session_id: str):
     session = pipeline.get_session(session_id)
     if not session:
         raise HTTPException(404, "Session not found")
-    if not fal.is_available():
-        raise HTTPException(
-            400,
-            "FAL_KEY is required for video generation. Add it to your .env file.",
-        )
+
+    video_backend = session.get("video_backend", "fal")
+    if video_backend == "veo":
+        if not veo.is_available():
+            raise HTTPException(400, "GEMINI_API_KEY is required for Veo generation.")
+    else:
+        if not fal.is_available():
+            raise HTTPException(400, "FAL_KEY is required for Kling/fal.ai generation.")
 
     approved = [
         s for s in session["scenes"] if s.get("approved") and s.get("image_filename")
@@ -526,41 +373,36 @@ def generate_video(session_id: str):
     ]
     if skipped:
         log.warning("Skipping (no image): %s", skipped)
-    log.info(
-        "Starting video job for %d scene(s): %s",
-        len(approved),
-        [s["id"] for s in approved],
-    )
     if not approved:
         raise HTTPException(
             400,
             "No approved scenes with images. Generate images first, then approve them.",
         )
 
+    backend_label = "Veo 2" if video_backend == "veo" else "Kling"
     job_id = str(_uuid.uuid4())
-    with _video_jobs_lock:
-        _video_jobs[job_id] = {
-            "status": "running",
+    pipeline.job_create(
+        job_id,
+        {
+            "job_id": job_id,
+            "session_id": session_id,
+            "status": "pending",
             "done": 0,
             "total": len(approved),
-            "message": f"Starting — generating {len(approved)} clips in parallel…",
+            "message": f"Queued — {len(approved)} clips via {backend_label}…",
             "final_video_filename": None,
             "skipped_scenes": skipped,
-        }
-
-    threading.Thread(
-        target=_run_video_job,
-        args=(job_id, session_id, session, approved),
-        daemon=True,
-    ).start()
+            "video_backend": video_backend,
+        },
+    )
+    log.info("Queued job %s (%s, %d scenes)", job_id, backend_label, len(approved))
 
     return {"job_id": job_id, "total": len(approved), "skipped_scenes": skipped}
 
 
 @app.get("/api/sessions/{session_id}/video-job/{job_id}")
 def video_job_status(session_id: str, job_id: str):
-    with _video_jobs_lock:
-        job = _video_jobs.get(job_id)
+    job = pipeline.job_get(job_id)
     if not job:
         raise HTTPException(404, "Job not found")
     return job
@@ -568,15 +410,8 @@ def video_job_status(session_id: str, job_id: str):
 
 @app.get("/api/sessions/{session_id}/video/{filename}")
 def serve_video(session_id: str, filename: str, download: bool = False):
-    path = pipeline.get_video_path(session_id, filename)
-    if not os.path.exists(path):
-        raise HTTPException(404, "Video not found")
-    headers = (
-        {"Content-Disposition": f'attachment; filename="{filename}"'}
-        if download
-        else {}
-    )
-    return FileResponse(path, media_type="video/mp4", headers=headers)
+    url = pipeline.get_video_presigned_url(session_id, filename, download=download)
+    return RedirectResponse(url)
 
 
 app.mount(

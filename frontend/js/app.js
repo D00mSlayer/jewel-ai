@@ -7,7 +7,7 @@ angular.module('JewelAI', [])
 .service('ApiService', ['$http', function($http) {
   const svc = {};
 
-  svc.getConfig  = function() { return $http.get(API_BASE + '/config'); };
+  svc.getConfig = function() { return $http.get(API_BASE + '/config'); };
 
   svc.analyzeProduct = function(file) {
     const fd = new FormData();
@@ -25,8 +25,8 @@ angular.module('JewelAI', [])
     });
   };
 
-  svc.getSession        = function(id)  { return $http.get(API_BASE + '/sessions/' + id); };
-  svc.generateNarrative = function(id)  { return $http.post(API_BASE + '/sessions/' + id + '/generate-narrative'); };
+  svc.getSession = function(id) { return $http.get(API_BASE + '/sessions/' + id); };
+  svc.generateNarrative = function(id) { return $http.post(API_BASE + '/sessions/' + id + '/generate-narrative'); };
 
   svc.generateImage = function(id, sceneId) {
     return $http.post(API_BASE + '/sessions/' + id + '/scenes/' + sceneId + '/generate-image');
@@ -70,16 +70,16 @@ function($scope, $timeout, $interval, $sce, ApiService) {
 
   const STEP_ORDER = ['input', 'narrative', 'images', 'complete'];
 
-  $scope.stepDone   = function(s) { return STEP_ORDER.indexOf($scope.step) > STEP_ORDER.indexOf(s); };
+  $scope.stepDone = function(s) { return STEP_ORDER.indexOf($scope.step) > STEP_ORDER.indexOf(s); };
   $scope.stepActive = function(s) { return $scope.step === s; };
 
-  $scope.step           = 'input';
-  $scope.session        = null;
-  $scope.error          = null;
-  $scope.busy           = false;
-  $scope.config         = { fal_available: false, model_loaded: false, model_description: null };
-  $scope.sceneUI        = {};
-  $scope.regenModal     = { open: false, scene: null, note: '' };
+  $scope.step = 'input';
+  $scope.session = null;
+  $scope.error = null;
+  $scope.busy = false;
+  $scope.config = { fal_available: false, model_loaded: false, model_description: null };
+  $scope.sceneUI = {};
+  $scope.regenModal = { open: false, scene: null, note: '' };
 
   $scope.form = {
     brief: '', num_scenes: 4, brand_style: '', mood_board: '',
@@ -95,9 +95,9 @@ function($scope, $timeout, $interval, $sce, ApiService) {
 
   $scope.clearError = function() { $scope.error = null; };
 
-  $scope.approvedCount   = function() { return $scope.session ? $scope.session.scenes.filter(s => s.approved).length : 0; };
+  $scope.approvedCount = function() { return $scope.session ? $scope.session.scenes.filter(s => s.approved).length : 0; };
   $scope.imagesGenerated = function() { return $scope.session ? $scope.session.scenes.filter(s => s.image_filename).length : 0; };
-  $scope.progressPct     = function() {
+  $scope.progressPct = function() {
     if (!$scope.session || !$scope.session.scenes.length) return 0;
     return Math.round($scope.approvedCount() / $scope.session.scenes.length * 100);
   };
@@ -107,17 +107,23 @@ function($scope, $timeout, $interval, $sce, ApiService) {
   }
   function syncSession(serverSession) {
     $scope.session = serverSession;
-    serverSession.scenes.forEach(initSceneUI);
+    $scope.videoBackend = serverSession.video_backend || 'veo';
+    $scope.clipMin = $scope.videoBackend === 'veo' ? 5 : 3;
+    $scope.clipMax = $scope.videoBackend === 'veo' ? 8 : 15;
+    serverSession.scenes.forEach(function(scene) {
+      scene.clip_duration = Math.max($scope.clipMin, Math.min($scope.clipMax, scene.clip_duration || $scope.clipMin));
+      initSceneUI(scene);
+    });
   }
 
   $scope.onProductFile = function(el) {
     const file = el.files[0];
     if (!file) return;
     $scope.$apply(function() {
-      $scope.form.productFile       = file;
+      $scope.form.productFile = file;
       $scope.form.jewelleryAnalysis = null;
-      $scope.form.analysingProduct  = true;
-      $scope.form.jewelleryEditing  = false;
+      $scope.form.analysingProduct = true;
+      $scope.form.jewelleryEditing = false;
     });
 
     const reader = new FileReader();
@@ -127,7 +133,7 @@ function($scope, $timeout, $interval, $sce, ApiService) {
     ApiService.analyzeProduct(file)
       .then(function(res) {
         $scope.form.jewelleryAnalysis = res.data;
-        $scope.form.analysingProduct  = false;
+        $scope.form.analysingProduct = false;
       })
       .catch(function() {
         $scope.form.analysingProduct = false;
@@ -140,7 +146,7 @@ function($scope, $timeout, $interval, $sce, ApiService) {
       return;
     }
     $scope.error = null;
-    $scope.busy  = true;
+    $scope.busy = true;
 
     const fd = new FormData();
     fd.append('brief',           $scope.form.brief);
@@ -185,8 +191,8 @@ function($scope, $timeout, $interval, $sce, ApiService) {
   $scope.generateSceneImage = function(scene) {
     const ui = $scope.sceneUI[scene.id];
     if (ui.loading) return;
-    ui.loading     = true;
-    ui.error       = null;
+    ui.loading = true;
+    ui.error = null;
     scene.approved = false;
 
     ApiService.generateImage($scope.session.session_id, scene.id)
@@ -209,14 +215,14 @@ function($scope, $timeout, $interval, $sce, ApiService) {
       });
   };
 
-  $scope.openRegenModal  = function(scene) { $scope.regenModal = { open: true, scene, note: '' }; };
+  $scope.openRegenModal = function(scene) { $scope.regenModal = { open: true, scene, note: '' }; };
   $scope.closeRegenModal = function()       { $scope.regenModal.open = false; };
 
   $scope.confirmRegen = function() {
     const { scene, note } = $scope.regenModal;
     $scope.regenModal.open = false;
     const ui = $scope.sceneUI[scene.id];
-    ui.loading     = true;
+    ui.loading = true;
     scene.approved = false;
 
     ApiService.regenerateImage($scope.session.session_id, scene.id, note)
@@ -231,32 +237,51 @@ function($scope, $timeout, $interval, $sce, ApiService) {
   };
 
   $scope.setClipDuration = function(scene) {
-    ApiService.updateScene($scope.session.session_id, scene.id, { clip_duration: parseInt(scene.clip_duration, 10) });
+    var clamped = Math.max($scope.clipMin, Math.min($scope.clipMax, parseInt(scene.clip_duration, 10)));
+    scene.clip_duration = clamped;
+    ApiService.updateScene($scope.session.session_id, scene.id, { clip_duration: clamped });
+  };
+
+  $scope.clipMin = 5;
+  $scope.clipMax = 8;
+
+  $scope.setVideoBackend = function(backend) {
+    if ($scope.videoBackend === backend) return;
+    $scope.videoBackend = backend;
+    $scope.clipMin = backend === 'veo' ? 5 : 3;
+    $scope.clipMax = backend === 'veo' ? 8 : 15;
+    var defaultDur = $scope.clipMin;
+    $scope.session.scenes.forEach(function(scene) {
+      scene.clip_duration = defaultDur;
+      ApiService.updateScene($scope.session.session_id, scene.id, { clip_duration: defaultDur });
+    });
+    $http.patch(API_BASE + '/sessions/' + $scope.session.session_id + '/video-backend', { video_backend: backend });
   };
 
   $scope.videoSetup = { active: false, loading: false, error: null, done: 0, total: 0, message: '' };
+  $scope.videoBackend = 'veo';
   var _videoPoller = null;
 
   $scope.generateVideo = function() {
     if (_videoPoller) { $interval.cancel(_videoPoller); _videoPoller = null; }
-    $scope.videoSetup.active  = true;
+    $scope.videoSetup.active = true;
     $scope.videoSetup.loading = true;
-    $scope.videoSetup.error   = null;
-    $scope.videoSetup.done    = 0;
-    $scope.videoSetup.total   = 0;
+    $scope.videoSetup.error = null;
+    $scope.videoSetup.done = 0;
+    $scope.videoSetup.total = 0;
     $scope.videoSetup.message = 'Starting…';
 
     ApiService.generateVideo($scope.session.session_id)
       .then(function(res) {
         var jobId = res.data.job_id;
-        $scope.videoSetup.total   = res.data.total;
+        $scope.videoSetup.total = res.data.total;
         $scope.videoSetup.message = 'Generating ' + res.data.total + ' clips in parallel…';
 
         _videoPoller = $interval(function() {
           ApiService.videoJobStatus($scope.session.session_id, jobId)
             .then(function(r) {
               var job = r.data;
-              $scope.videoSetup.done    = job.done;
+              $scope.videoSetup.done = job.done;
               $scope.videoSetup.message = job.message;
               if (job.status === 'complete') {
                 $interval.cancel(_videoPoller); _videoPoller = null;
@@ -270,7 +295,7 @@ function($scope, $timeout, $interval, $sce, ApiService) {
               } else if (job.status === 'error') {
                 $interval.cancel(_videoPoller); _videoPoller = null;
                 $scope.videoSetup.loading = false;
-                $scope.videoSetup.error   = job.message || 'Video generation failed.';
+                $scope.videoSetup.error = job.message || 'Video generation failed.';
               }
             })
             .catch(function() { });
@@ -278,7 +303,7 @@ function($scope, $timeout, $interval, $sce, ApiService) {
       })
       .catch(function(err) {
         $scope.videoSetup.loading = false;
-        $scope.videoSetup.error   = (err.data && err.data.detail) || 'Failed to start video generation.';
+        $scope.videoSetup.error = (err.data && err.data.detail) || 'Failed to start video generation.';
       });
   };
 
@@ -300,7 +325,7 @@ function($scope, $timeout, $interval, $sce, ApiService) {
     var url = $scope.videoUrl();
     if (!url) return;
     var a = document.createElement('a');
-    a.href     = url + '?download=true';
+    a.href = url + '?download=true';
     a.download = 'jewel_ai_video.mp4';
     document.body.appendChild(a);
     a.click();
@@ -311,7 +336,7 @@ function($scope, $timeout, $interval, $sce, ApiService) {
     var url = $scope.imageUrl(scene);
     if (!url) return;
     var a = document.createElement('a');
-    a.href     = url + '?download=true';
+    a.href = url + '?download=true';
     a.download = (scene.id || 'scene') + '.jpg';
     document.body.appendChild(a);
     a.click();
@@ -328,7 +353,7 @@ function($scope, $timeout, $interval, $sce, ApiService) {
     var url = $scope.clipUrl(scene);
     if (!url) return;
     var a = document.createElement('a');
-    a.href     = url + '?download=true';
+    a.href = url + '?download=true';
     a.download = 'scene_' + (scene.id || 'clip') + '.mp4';
     document.body.appendChild(a);
     a.click();

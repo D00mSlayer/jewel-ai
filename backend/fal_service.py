@@ -9,6 +9,7 @@ log = logging.getLogger(__name__)
 VIDEO_ENDPOINT = "fal-ai/kling-video/o3/standard/image-to-video"
 CLIP_DURATION_MIN = 3
 CLIP_DURATION_MAX = 15
+PROMPT_MAX_LEN = 2500  # fal.ai Kling o3 documented limit
 
 
 def is_available() -> bool:
@@ -35,9 +36,9 @@ def generate_video_clip(
     _ensure_key()
     duration = str(max(CLIP_DURATION_MIN, min(CLIP_DURATION_MAX, clip_duration)))
     args: dict = {
-        "image_url":    image_fal_url,
-        "prompt":       prompt[:2500],
-        "duration":     duration,
+        "image_url": image_fal_url,
+        "prompt": prompt[:PROMPT_MAX_LEN],
+        "duration": duration,
         "aspect_ratio": "16:9",
         "enable_audio": False,
     }
